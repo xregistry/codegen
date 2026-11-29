@@ -198,7 +198,7 @@ class TemplateRenderer:
         avrotize_queue = []
         unhandled_schemas = self.get_unhandled_schema_references(xregistry_document)
         
-        for schema_reference in unhandled_schemas:
+        for schema_reference in sorted(unhandled_schemas):
             schema_data = self.resolve_schema_reference_in_document(schema_reference, xregistry_document)
             if not schema_data:
                 logger.warning("Could not resolve schema reference: %s", schema_reference)

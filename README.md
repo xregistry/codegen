@@ -99,6 +99,11 @@ xrcg generate --projectname <name> --language <lang> --style <style> \
 | `--templates` | Custom template directory (optional) |
 | `--template-args` | Extra args as `key=value` (optional) |
 
+Referenced schemas are processed in lexicographic reference order before
+conversion. Python data-package imports and exports no longer depend on
+`PYTHONHASHSEED`. For repeatable generation, use the same definitions, templates,
+arguments, and pinned xrcg and Avrotize versions.
+
 #### Python URI-template encoding
 
 Python `mqttclient`, `kafkaproducer`, and `amqpproducer` support

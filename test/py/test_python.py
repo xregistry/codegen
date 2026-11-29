@@ -401,6 +401,57 @@ def _generate_python_project_from_document(document, style, project_prefix, temp
         os.unlink(manifest_path)
 
 
+@pytest.mark.parametrize("xreg_relpath", [
+    "test/xreg/inkjet.xreg.json",
+    "test/xreg/inkjet-jstruct.xreg.json",
+])
+@pytest.mark.parametrize("style", ["kafkaproducer", "mqttclient", "amqpproducer"])
+def test_python_generated_sources_are_reproducible_across_hash_seeds(xreg_relpath, style, tmp_path):
+    """Compare production sources; Avro sample tests contain random test values."""
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = os.pathsep.join(filter(None, [
+        project_root, environment.get("PYTHONPATH"),
+    ]))
+    baseline = None
+    for seed in ("1", "2", "3"):
+        environment["PYTHONHASHSEED"] = seed
+        output_dir = tmp_path / f"seed{seed}"
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "xrcg", "generate",
+                "--definitions", os.path.join(project_root, xreg_relpath.replace("/", os.sep)),
+                "--output", str(output_dir),
+                "--projectname", "test_schema_order",
+                "--style", style,
+                "--language", "py",
+            ],
+            cwd=project_root,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        python_files = list(output_dir.rglob("*.py"))
+        assert python_files, f"No Python files generated for {style}"
+        assert any(path.name == "__init__.py" for path in python_files)
+        for path in python_files:
+            compile(path.read_bytes(), str(path), "exec")
+        generated = {
+            str(path.relative_to(output_dir)): path.read_bytes()
+            for path in python_files
+            if "src" in path.relative_to(output_dir).parts
+        }
+        assert generated, f"No production Python sources generated for {style}"
+        if baseline is not None:
+            changed = sorted(
+                path for path in baseline.keys() | generated.keys()
+                if baseline.get(path) != generated.get(path)
+            )
+            assert not changed, f"{style}, hash seed {seed}: changed production sources {changed}"
+        baseline = generated
+
+
 def _create_generated_python_data_instance(xreg_relpath):
     """Create one generated Python data instance from the emitted data tests."""
     import glob
