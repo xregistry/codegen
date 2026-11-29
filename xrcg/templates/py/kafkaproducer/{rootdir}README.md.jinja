@@ -10,6 +10,15 @@
 
 This module provides a type-safe Kafka producer for sending CloudEvents and plain Kafka messages.This module provides an event dispatcher for processing events from Apache Kafka. It supports both plain Kafka messages and CloudEvents.
 
+## CloudEvents payload representation
+
+Structured mode is the default. It embeds JSON payloads as JSON values in `data`, not as encoded JSON strings or
+`data_base64`. Media-type parameters do not change this representation. Other payload formats, including Avro, retain
+their serialized bytes in `data_base64`.
+
+Binary mode sends the serialized payload bytes as the Kafka value and CloudEvents attributes as headers. Payload
+serialization must support the selected `content_type`; the wire metadata retains that declared media type.
+
 
 
 ## Table of Contents## Table of Contents

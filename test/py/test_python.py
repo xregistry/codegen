@@ -1269,17 +1269,21 @@ def test_python_producer_inherited_avro_content_type(style):
         producer_class = getattr(module, f"{group}EventProducer")
         assert inspect.signature(producer_class.send_example_post).parameters[
             "content_type"].default == default_type
-        for mode in ("binary", "structured"):
+        for mode in ("binary", "structured", None):
             for override in (
                 None, "application/json", avro_type, "avro/binary",
                 "application/vnd.apache.avro+avro", avro_type + "; charset=binary",
+                "application/json; charset=utf-8",
             ):
                 recording = Mock()
-                producer = producer_class(recording, "posts", content_mode=mode)
+                mode_kwargs = {"content_mode": mode} if mode is not None else {}
+                producer = producer_class(recording, "posts", **mode_kwargs)
                 kwargs = {"content_type": override} if override else {}
                 producer.send_example_post(data=data, flush_producer=False, **kwargs)
                 sent = recording.produce.call_args.kwargs
                 content_type = override or default_type
+                media_type = content_type.split(";", 1)[0].strip().lower()
+                is_json = media_type.endswith("/json") or media_type.endswith("+json")
                 if mode == "binary":
                     assert sent["headers"]["content-type"] == content_type.encode("utf-8")
                     payload = sent["value"]
@@ -1287,15 +1291,50 @@ def test_python_producer_inherited_avro_content_type(style):
                     assert sent["headers"]["content-type"] == b"application/cloudevents+json"
                     event = json.loads(sent["value"])
                     assert event["datacontenttype"] == content_type
+                    if is_json:
+                        assert event["data"] == {"text": "hello"}
+                        assert "data_base64" not in event
+                        continue
                     payload = base64.b64decode(event["data_base64"])
                     assert "data" not in event
-                if content_type == "application/json":
+                if is_json:
                     assert json.loads(payload)["text"] == "hello"
                 else:
                     stream = io.BytesIO(payload)
                     assert avro.io.DatumReader(data.AvroType).read(
                         avro.io.BinaryDecoder(stream)) == {"text": "hello"}
                     assert stream.tell() == len(payload)
+
+
+@pytest.mark.parametrize("content_type", [
+    "application/problem+json", "application/problem+json; charset=utf-8",
+])
+def test_kafkaproducer_untyped_structured_json_media_types(content_type):
+    import glob
+    from unittest.mock import Mock
+
+    document = _build_kafka_time_document()
+    message = document["messagegroups"]["Example.Kafka"]["messages"]["Example.Event"]
+    del message["dataschema"]
+    del message["dataschemaformat"]
+    directory, entrypoint = _generate_python_entrypoint_from_document(
+        document, "kafkaproducer", "producer.py",
+    )
+    module = _load_generated_python_module_from_path(
+        entrypoint, extra_paths=glob.glob(os.path.join(directory, "**", "src"), recursive=True),
+    )
+    recording = Mock()
+    producer = module.ExampleKafkaEventProducer(recording, "events")
+    producer.send_example_event(
+        data={"value": "hello"}, _event_time="2026-01-02T03:04:05Z",
+        content_type=content_type, flush_producer=False,
+    )
+    sent = recording.produce.call_args.kwargs
+    assert sent["headers"]["content-type"] == b"application/cloudevents+json"
+    envelope = json.loads(sent["value"])
+    assert envelope["datacontenttype"] == content_type
+    assert envelope["data"] == {"value": "hello"}
+    assert "data_base64" not in envelope
 
 
 def test_amqpproducer_versioned_dataschema_on_wire():
