@@ -972,6 +972,7 @@ class TemplateRenderer:
         env.filters['regex_replace'] = JinjaFilters.regex_replace
         env.filters['pascal'] = JinjaFilters.pascal
         env.filters['snake'] = JinjaFilters.snake
+        env.filters['amqp_method_names'] = JinjaFilters.amqp_method_names
         env.filters['camel'] = JinjaFilters.camel
         env.filters['dotdash'] = JinjaFilters.dotdash
         env.filters['dashdot'] = JinjaFilters.dashdot

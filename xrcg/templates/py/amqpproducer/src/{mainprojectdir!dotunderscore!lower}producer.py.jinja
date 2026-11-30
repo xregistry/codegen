@@ -726,8 +726,9 @@ class {{ class_name }}:
                 out[lk] = v
         return out
 
+    {% set method_names = messagegroup.messages | amqp_method_names -%}
     {% for messageid, message in messagegroup.messages.items() -%}
-    {%- set messagename = messageid | pascal | strip_namespace %}
+    {%- set messagename = method_names[messageid] %}
     {%- set isCloudEvent = (message | exists("envelope","CloudEvents/1.0")) %}
     {%- if isCloudEvent and message.envelopemetadata.id is defined %}
     {%- set id_attribute = message.envelopemetadata.id %}

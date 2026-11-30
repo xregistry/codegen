@@ -1388,6 +1388,128 @@ def test_kafkaproducer_untyped_structured_json_media_types(content_type):
     assert "data_base64" not in envelope
 
 
+def _build_amqp_method_names_document(entries):
+    import copy
+
+    document = _build_kafka_time_document()
+    group = document["messagegroups"].pop("Example.Kafka")
+    document["messagegroups"]["Example.Amqp"] = group
+    group["protocol"] = "AMQP/1.0"
+    base = group["messages"]["Example.Event"]
+    base["envelopemetadata"].pop("time")
+    base["envelopemetadata"]["subject"] = {"type": "uritemplate", "value": "{entity_id}"}
+    schema = base.pop("dataschema")
+    schema["properties"]["entity_id"] = {"type": "string"}
+    base["dataschemauri"] = "#/schemagroups/Example/schemas/Payload"
+    document["schemagroups"] = {"Example": {"schemas": {"Payload": {
+        "defaultversionid": "1",
+        "versions": {"1": {"format": "JsonSchema/draft-07", "schema": schema}},
+    }}}}
+    group["messages"] = {}
+    for message_id, name, *_ in entries:
+        message = copy.deepcopy(base)
+        message["envelopemetadata"]["type"]["value"] = message_id
+        if name is not None:
+            message["name"] = name
+        group["messages"][message_id] = message
+    return document
+
+
+@pytest.mark.parametrize("entries", [
+    [("Example.First.amqp", "First", "first"), ("Example.Second.amqp", "Second", "second")],
+    [("Example.First.amqp", None, "example_first_amqp"), ("Example.Second.amqp", None, "example_second_amqp")],
+    [("North.First.amqp", "Event", "north_first_amqp"), ("South.First.amqp", "Event", "south_first_amqp")],
+    [("Example.First", "RenamedFirst", "first"), ("Example.Second", "RenamedSecond", "second")],
+    [("Example.First.amqp", "First", "amqp")],
+    [("Example.First", "Plain", "plain"), ("Example.FirstBatch", "BatchEvent", "batch_event")],
+    [("Example.First.amqp", "Existing", "example_first_amqp"), ("Example.Second.amqp", "Second", "second"),
+     ("Example.Existing", "RenamedExisting", "existing")],
+    [("Example.First.amqp", "Shared", "example_first_amqp"), ("Example.Second.amqp", "Shared", "example_second_amqp"),
+     ("Example.Third.amqp", "ExampleFirstAmqp", "example_third_amqp")],
+], ids=["declared-names", "qualified-ids", "duplicate-names", "legacy-names", "legacy-singleton",
+        "single-batch-collision", "reserved-legacy-name", "cascading-fallback"])
+@pytest.mark.parametrize("mode", ["binary", "structured"])
+def test_amqpproducer_resolves_method_collisions_on_wire(entries, mode):
+    import ast
+    import base64
+    import glob
+    import py_compile
+    from collections import Counter
+    from unittest.mock import Mock, patch
+    from proton import Message
+
+    document = _build_amqp_method_names_document(entries)
+    directory, producer_file = _generate_python_entrypoint_from_document(
+        document, "amqpproducer", "*producer.py",
+    )
+    with open(producer_file, encoding="utf-8") as source:
+        tree = ast.parse(source.read())
+    producer_class_ast = next(
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "ExampleAmqpProducer"
+    )
+    methods = Counter(
+        node.name for node in producer_class_ast.body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("send_")
+    )
+    expected = {f"send_{stem}{suffix}" for _, _, stem in entries for suffix in ("", "_batch")}
+    assert set(methods) == expected
+    assert all(count == 1 for count in methods.values()), methods
+    for path in glob.glob(os.path.join(directory, "**", "*.py"), recursive=True):
+        py_compile.compile(path, doraise=True)
+    module = _load_generated_python_module_from_path(
+        producer_file, extra_paths=glob.glob(os.path.join(directory, "**", "src"), recursive=True),
+    )
+    producer_class = module.ExampleAmqpProducer
+    with patch.object(producer_class, "_init_blocking_sender"):
+        producer = producer_class(
+            "localhost", "events", content_mode=mode, format_type="application/cloudevents+json",
+        )
+    producer._send_via_blocking_sender = Mock()
+    for message_id, _, stem in entries:
+        method = getattr(producer, f"send_{stem}")
+        data = method.__annotations__["data"](value=message_id, entity_id="entity-1")
+        producer._send_via_blocking_sender.reset_mock()
+        method(data=data, _entity_id=data.entity_id)
+        getattr(producer, f"send_{stem}_batch")(data_array=[data], _entity_id=data.entity_id)
+        assert producer._send_via_blocking_sender.call_count == 2
+        for call in producer._send_via_blocking_sender.call_args_list:
+            received = Message()
+            received.decode(call.args[0].encode())
+            if mode == "binary":
+                event_type = received.properties["cloudEvents:type"]
+                subject = received.properties["cloudEvents:subject"]
+                payload = json.loads(bytes(received.body))
+            else:
+                envelope = json.loads(bytes(received.body))
+                event_type = envelope["type"]
+                subject = envelope["subject"]
+                payload = json.loads(base64.b64decode(envelope["data_base64"]))
+            assert event_type == message_id
+            assert subject == "entity-1"
+            assert payload == {"value": message_id, "entity_id": "entity-1"}
+    with open(os.path.join(directory, "README.md"), encoding="utf-8") as readme:
+        documentation = readme.read()
+    for _, _, stem in entries:
+        assert f"send_{stem}()" in documentation
+        assert f"send_{stem}_batch()" in documentation
+
+
+@pytest.mark.parametrize("entries", [
+    [("Example.First-Thing.amqp", "Event"), ("Example.First_Thing.amqp", "Event")],
+    [("Example.First.amqp", "Event"), ("Example.Second.amqp", "Event"), ("example_first_amqp", "Other")],
+])
+def test_amqpproducer_rejects_unresolvable_method_collisions(entries, tmp_path, capsys, caplog):
+    document = _build_amqp_method_names_document(entries)
+    manifest = tmp_path / "catalog.xreg.json"
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _generate_with_template_args(
+            str(manifest), str(tmp_path / "out"), "test_invalid_amqp_names", "amqpproducer", [],
+        )
+    captured = capsys.readouterr()
+    assert "AMQP method names collide after normalization" in captured.out + captured.err + caplog.text
+
+
 def test_amqpproducer_versioned_dataschema_on_wire():
     import glob
     import py_compile

@@ -120,9 +120,14 @@ An explicitly empty catalog ID fails generation. A template that resolves to an 
 
 ## Generated Producers
 
+Send methods retain their legacy names when they do not collide within a producer.
+Single and batch method names are checked together. Colliding names use the declared message name,
+then the qualified message ID if needed. Generation fails if normalized names still collide.
+
 {% for messagegroupid, messagegroup in messagegroups.items() %}
 {%- set uses_cloudevents_message = (messagegroup | exists("envelope","CloudEvents/1.0")) %}
 {%- set uses_plain_amqp_message = not uses_cloudevents_message %}
+{%- set method_names = messagegroup.messages | amqp_method_names %}
 
 ### {{ (messagegroupid | pascal | strip_dots) + "Producer" }}
 
@@ -144,7 +149,7 @@ producer = {{ (messagegroupid | pascal | strip_dots) + "Producer" }}(
 
 # Send a message
 {% for messageid, message in messagegroup.messages.items() %}
-{%- set messagename = messageid | pascal | strip_namespace %}
+{%- set messagename = method_names[messageid] %}
 {%- set isCloudEvent = (message | exists("envelope","CloudEvents/1.0")) %}
 {%- set type_name = util.DeclareDataType( data_project_name, root, message ) | strip_namespace %}
 producer.send_{{ messagename | snake }}(
@@ -181,7 +186,7 @@ The producer constructor accepts:
 #### Available Methods
 
 {% for messageid, message in messagegroup.messages.items() -%}
-{%- set messagename = messageid | pascal | strip_namespace %}
+{%- set messagename = method_names[messageid] %}
 {%- set type_name = util.DeclareDataType( data_project_name, root, message ) | strip_namespace %}
 {%- set isCloudEvent = (message | exists("envelope","CloudEvents/1.0")) %}
 
