@@ -2,7 +2,7 @@ import yaml
 
 
 import re
-from typing import Any, List
+from typing import Any, Dict, List, Set
 
 from xrcg.cli import logger
 
@@ -124,6 +124,50 @@ class JinjaFilters:
         if not string:
             return string
         return re.sub(r'(?<!^)(?<![_[A-Z])(?=[A-Z])', '_', string).lower()
+
+    @staticmethod
+    def amqp_method_names(messages: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
+        """Keep legacy send names unless their single or batch methods collide."""
+        def collisions(names: Dict[str, str]) -> Set[str]:
+            owners: Dict[str, List[str]] = {}
+            for message_id, name in names.items():
+                stem = JinjaFilters.snake(name)
+                for method in (stem, f"{stem}_batch"):
+                    owners.setdefault(method, []).append(message_id)
+            return {
+                message_id for ids in owners.values() if len(ids) > 1
+                for message_id in ids
+            }
+
+        def qualified_name(message_id: str) -> str:
+            name = JinjaFilters.strip_invalid_identifier_characters(JinjaFilters.pascal(message_id))
+            return JinjaFilters.dotunderscore(name)
+
+        names = {
+            message_id: JinjaFilters.strip_namespace(JinjaFilters.pascal(message_id))
+            for message_id in messages
+        }
+        colliding = collisions(names)
+        qualified: Set[str] = set()
+        for message_id in sorted(colliding):
+            declared_name = messages[message_id].get("name")
+            if isinstance(declared_name, str) and declared_name:
+                names[message_id] = JinjaFilters.strip_namespace(JinjaFilters.pascal(declared_name))
+            else:
+                names[message_id] = qualified_name(message_id)
+                qualified.add(message_id)
+        while True:
+            unresolved = collisions(names)
+            if not unresolved:
+                return names
+            replacements = (unresolved & colliding) - qualified
+            if not replacements:
+                raise ValueError(
+                    "AMQP method names collide after normalization: " + ", ".join(sorted(unresolved))
+                )
+            for message_id in sorted(replacements):
+                names[message_id] = qualified_name(message_id)
+                qualified.add(message_id)
 
     @staticmethod
     def go_package(string: str) -> str:
