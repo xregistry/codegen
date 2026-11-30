@@ -1429,7 +1429,7 @@ def _build_amqp_method_names_document(entries):
 ], ids=["declared-names", "qualified-ids", "duplicate-names", "legacy-names", "legacy-singleton",
         "single-batch-collision", "reserved-legacy-name", "cascading-fallback"])
 @pytest.mark.parametrize("mode", ["binary", "structured"])
-def test_amqpproducer_resolves_method_collisions_on_wire(entries, mode):
+def test_amqpproducer_resolves_method_collisions_on_wire(entries, mode, monkeypatch):
     import ast
     import base64
     import glob
@@ -1438,9 +1438,18 @@ def test_amqpproducer_resolves_method_collisions_on_wire(entries, mode):
     from unittest.mock import Mock, patch
     from proton import Message
 
+    original_glob = glob.glob
+
+    def tests_first(pattern, *args, **kwargs):
+        return sorted(
+            original_glob(pattern, *args, **kwargs),
+            key=lambda path: not os.path.basename(path).startswith("test_"),
+        )
+
+    monkeypatch.setattr(glob, "glob", tests_first)
     document = _build_amqp_method_names_document(entries)
     directory, producer_file = _generate_python_entrypoint_from_document(
-        document, "amqpproducer", "*producer.py",
+        document, "amqpproducer", "producer.py",
     )
     with open(producer_file, encoding="utf-8") as source:
         tree = ast.parse(source.read())
@@ -1543,7 +1552,7 @@ def test_amqpproducer_versioned_dataschema_on_wire():
         "dataschemauri": "#/schemagroups/Example/schemas/Event/versions/zzz",
     }}}
     directory, producer_file = _generate_python_entrypoint_from_document(
-        document, "amqpproducer", "*producer.py")
+        document, "amqpproducer", "producer.py")
     for path in glob.glob(os.path.join(directory, "**", "*.py"), recursive=True):
         py_compile.compile(path, doraise=True)
     module = _load_generated_python_module_from_path(
@@ -1612,7 +1621,7 @@ def test_amqpproducer_honors_inherited_id_on_encoded_message(encoding, mode, id_
         "basemessageuri": "#/messagegroups/Example.Kafka/messages/Example.Event",
     }}}
     directory, entrypoint = _generate_python_entrypoint_from_document(
-        document, "amqpproducer", "*producer.py",
+        document, "amqpproducer", "producer.py",
         template_args=[f"uri_template_encoding={encoding}"],
     )
     for path in glob.glob(os.path.join(directory, "**", "*.py"), recursive=True):
