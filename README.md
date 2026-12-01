@@ -230,6 +230,21 @@ function xrcg { docker run --rm -v ${PWD}:/work ghcr.io/xregistry/codegen/xrcg:l
 
 > **Note:** File paths must be relative to your current directory due to Docker volume mapping.
 
+For version-tagged releases, CI passes `XRCG_VERSION` from the tag. The package
+build uses that version explicitly, and image construction fails if the installed
+package or `xrcg --version` differs. This avoids `.dockerignore` exclusions making
+the copied Git checkout appear dirty.
+
+To build a versioned image locally from its release checkout:
+
+```bash
+docker build --build-arg XRCG_VERSION=0.11.7 -t xrcg:0.11.7 .
+docker run --rm xrcg:0.11.7 --version
+```
+
+Leave `XRCG_VERSION` unset for development builds; Git-based version detection
+remains unchanged.
+
 ### Python Package
 
 Requires Python 3.10+:
