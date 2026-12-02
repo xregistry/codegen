@@ -57,6 +57,19 @@ jobs:
             type=ref,event=branch
             type=ref,event=pr
 
+      - name: Select release package version
+        id: release
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF#refs/tags/v}"
+            if [[ -z "$version" ]]; then
+              echo "::error::Release tag has no package version"
+              exit 1
+            fi
+            printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and push Docker image
         id: build
         uses: docker/build-push-action@v7
@@ -66,6 +79,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            XRCG_VERSION=${{ steps.release.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: mode=max
