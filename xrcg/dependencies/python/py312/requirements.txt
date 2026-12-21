@@ -14,7 +14,7 @@ python-qpid-proton>=0.41.1
 
 # Development dependencies
 flake8>=7.5.0
-mypy>=2.4.1
+mypy>=2.5.0
 pylint>=4.1.4
 pytest>=9.2.0
 pytest-asyncio>=1.5.0
